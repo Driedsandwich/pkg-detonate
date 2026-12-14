@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pkg-detonate"
+version = "0.1.0"
+description = "Audit three harmless package fixtures with a local or Archil backend"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+archil = ["archil==0.28.0"]
+
+[tool.setuptools.packages.find]
+include = ["pkg_detonate"]
+namespaces = false
+
+[tool.setuptools.package-data]
+pkg_detonate = ["samples/*/package.json"]
