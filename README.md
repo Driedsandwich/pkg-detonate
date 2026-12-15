@@ -1,123 +1,155 @@
-# pkg_detonate
+# pkg-detonate
+An install can succeed while rewriting startup files. Review before-and-after diffs from bundled fixtures.
+On Archil, the adapter uses a disposable disk and runs the fixture in a microVM or sandbox.
 
-An offline-first package behavior audit demo for the Archil Holiday Hackathon.
+**Archil validation is pending.** Both Archil adapters have offline tests with fake SDK and HTTP responses. Start with the local `fake` backend and the three bundled fixtures.
 
 ## What it does
 
-Run one of three bundled fixtures and get a before-and-after file diff, a
-synthetic key search, and findings about the behavior the fixture demonstrated.
+pkg-detonate answers a pre-install question with a concrete example. What files did this fixture change during this run?
 
-| Fixture | Expected result |
+The audit collects file contents before and after execution, searches the second snapshot for a synthetic key, and reports findings with changed paths or recorded events.
+
+| Finding | What to inspect |
 | --- | --- |
-| `polite` | Adds an install record inside its own package directory. |
-| `startup` | Changes a synthetic shell startup file and adds an inert autostart entry. |
-| `copy_canary` | Copies a synthetic key and records a simulated connection attempt. |
+| Startup changes | The diff for a shell startup file or autostart entry. |
+| Canary copying | The destination of a copy of the synthetic key. |
+| Recorded connection attempt | The fixture event with the destination and outcome. |
+| Unexpected writes | Changed files outside the fixture's package directory. |
 
 ## Why
 
-An install that exits successfully can still change files outside its package
-directory. The report connects each finding to the changed path or recorded
-event so a reviewer can see what happened.
+An install can exit successfully and still change files outside its package directory. A developer can review the Markdown report and its evidence. An agent can call `detonate_package` and use the same report structure as the CLI's JSON mode.
+
+| Result | Next step |
+| --- | --- |
+| The audit is incomplete or blocked. | Resolve the execution problem before drawing conclusions about the fixture. |
+| The audit completes with findings. | Inspect the affected paths or events and decide whether the behavior is expected. |
+| The audit completes with `risk: none`. | Review which behavior the run exercised and which files the audit observed. |
 
 ## How it uses Archil
 
-The Archil backends create a fresh, managed disk and stage a fixture manifest,
-a synthetic startup file, and a generated canary in a synthetic `home/` tree.
-The audit reads that tree over the Archil object API before and after execution,
-compares the file contents locally, and searches the second snapshot for copies
-of the canary.
+1. Create a fresh, managed disk and stage the fixture manifest, a synthetic shell startup file, and a generated canary under `home/`.
+2. Read the contents of `home/` through the Archil object API to capture the baseline.
+3. Run the bundled fixture with the selected backend. The sandbox backend stops the sandbox to flush the mounted disk before the final read.
+4. Read `home/` again through the object API. Compare file contents locally and search the final snapshot for copies of the canary.
 
-- **`archil-exec`** runs the fixed fixture in a one-shot microVM with the audit
-  disk mounted. It sends an explicit default-deny egress policy with an empty
-  allowlist. Archil requires Developer or above for this policy. The program
-  stops on Free's HTTP 403 `network_plan_required` and reports the rejection.
-  [Serverless execution](https://docs.archil.com/compute/serverless-execution#restricting-network-access)
-- **`archil-sandbox`** attaches the audit disk to a persistent sandbox. It uses
-  the Free plan's managed policy and checks for default-deny egress before
-  running the fixture. Free still permits listed package registries, Git hosts,
-  container registries, OS mirrors, and model APIs. A newly created paid sandbox
-  with unrestricted egress fails this check. The program stops the sandbox to
-  flush the mounted disk before taking the final snapshot.
-  [Persistent sandboxes](https://docs.archil.com/compute/sandboxes/introduction#attaching-an-archil-disk)
-  [Sandbox firewall](https://docs.archil.com/compute/sandboxes/firewall#free-plan-allowlist)
+| Backend | Execution and egress |
+| --- | --- |
+| `fake` | Replays the fixture with temporary local copies using Python's standard library. |
+| `archil-exec` | Runs the fixture in a one-shot microVM with the audit disk mounted. It requests default-deny egress with an empty allowlist, which requires Developer or above. The adapter reports Free's HTTP 403 `network_plan_required` rejection before the fixture runs. [Serverless execution](https://docs.archil.com/compute/serverless-execution#restricting-network-access) |
+| `archil-sandbox` | Attaches the disk to a persistent sandbox and checks for default-deny egress before running the fixture. Free's managed policy permits listed package registries, Git hosts, container registries, OS mirrors, and model APIs. A newly created paid sandbox with unrestricted egress fails the check. [Persistent sandboxes](https://docs.archil.com/compute/sandboxes/introduction#attaching-an-archil-disk) · [Sandbox firewall](https://docs.archil.com/compute/sandboxes/firewall#free-plan-allowlist) |
 
-Cleanup attempts to delete the sandbox when one was created, then deletes the
-dedicated audit disk. The fake backend uses temporary local copies and requires
-only Python's standard library.
+Cleanup attempts to delete the sandbox when one was created, then deletes the dedicated disk.
 
 ## Quickstart (no account, fake backend)
 
-Run these commands from the repository root with Python 3.10 or later.
+Run from the repository root with Python 3.10 or later.
 
 ```sh
+python3 -m pkg_detonate run pkg_detonate/samples/startup --backend fake
 python3 -m pkg_detonate run pkg_detonate/samples/polite --backend fake
-python3 -m pkg_detonate run pkg_detonate/samples/startup --backend fake --format json
+python3 -m pkg_detonate run pkg_detonate/samples/copy_canary --backend fake
+```
+
+| Fixture | Expected result |
+| --- | --- |
+| `startup` | Changes a synthetic shell startup file and adds an inert autostart entry. |
+| `polite` | Adds an install record inside its own package directory and produces no findings. |
+| `copy_canary` | Copies a synthetic key and records a simulated connection attempt to `192.0.2.1:443`. |
+
+`fake` is the default backend. The `--fake` flag is also accepted. To replay the demo, view a JSON report, and run the unit tests:
+
+```sh
 ./demo/run_demo.sh --backend fake
+python3 -m pkg_detonate run pkg_detonate/samples/startup --backend fake --format json
 python3 -m unittest discover
 ```
 
-`fake` is the default backend. The earlier `--fake` flag also works.
+The local suite runs 19 tests as counted by `unittest discover`. It covers local reports and Archil adapter behavior with fake SDK and HTTP responses.
 
 ## Run on Archil
 
-Install the optional Python SDK. Set `ARCHIL_API_KEY` to an existing key and
-`ARCHIL_REGION` to the AWS region where it was issued
-(`aws-us-east-1`, `aws-us-west-2`, or `aws-eu-west-1`).
-The Archil Console's API Keys page is the documented source for a key.
-[Archil quickstart](https://docs.archil.com/getting-started/quickstart#create-an-api-key)
+Install the optional SDK. Set `ARCHIL_API_KEY` to an existing key and `ARCHIL_REGION` to the AWS region where it was issued (`aws-us-east-1`, `aws-us-west-2`, or `aws-eu-west-1`). The API Keys page in the Archil Console is the documented source for a key. [Archil quickstart](https://docs.archil.com/getting-started/quickstart#create-an-api-key)
 
 ```sh
 python3 -m pip install '.[archil]'
+```
+
+Choose one backend for the bundled fixture you want to review.
+
+```sh
 python3 -m pkg_detonate run pkg_detonate/samples/copy_canary --backend archil-sandbox
+```
+
+```sh
 python3 -m pkg_detonate run pkg_detonate/samples/startup --backend archil-exec
 ```
 
-These commands use real Archil resources when given credentials. Both adapters
-were tested with fake SDK and HTTP responses. Live runs are unverified.
+### Archil run record
+
+A live end-to-end run is unverified.
+
+{{ARCHIL_RUN_RESULT}}
+
+<!--
+For a live run, record the date and revision, backend and account plan, fixture
+and exact command, effective egress policy, observed completion and CLI exit
+code, risk and findings, and paths to the captured report and diff evidence.
+Describe a rejected request or partial run as observed.
+-->
 
 ## MCP tool
 
-The `pkg_detonate.mcp_tool.detonate_package` function can be registered by an
-MCP host as a tool handler. The repository includes the callable handler. It
-accepts one `package` argument, always uses the fake backend, and returns the
-same structured report as the CLI's JSON mode.
+An MCP host can register the callable handler `pkg_detonate.mcp_tool.detonate_package`. The handler accepts one `package` argument (`startup`, `polite`, or `copy_canary`), always uses `fake`, and returns the same structured report as the CLI's JSON mode.
 
-```python
+Tool arguments are an object such as `{"package": "startup"}`. Call the handler directly from the repository root to try it without an MCP host.
+
+```sh
+python3 - <<'PY'
+import json
 from pkg_detonate.mcp_tool import detonate_package
 
 report = detonate_package(package="startup")
+print(json.dumps(report, indent=2))
+PY
 ```
 
-Tool arguments are an object such as `{"package": "startup"}`.
+Check `backend` and `status`, then inspect `risk`, `findings`, and the supporting evidence before making an installation decision.
 
 ## Output format
 
-Markdown is the default. Use `--format json` for a machine-readable report
-with `schema_version`, `package`, `backend`, `status`, `risk`, `execution`,
-`search`, `changes`, and `findings`. File changes include paths, change types,
-and line evidence for available text. Risk values are `none`, `medium`,
-`high`, and `unknown`. An incomplete audit can still have findings.
+Markdown is the default and shows findings alongside changed paths and available text evidence. Use `--format json` for these top-level fields.
 
-The CLI exits with 0 for a completed audit, 1 for an incomplete report, and 2
-for rejected arguments or a reported backend error. A completed audit can
-contain high-risk findings.
+| Field | Report information |
+| --- | --- |
+| `schema_version` | Report format version. |
+| `package` | Bundled fixture name. |
+| `backend` | Backend used for the run. |
+| `status` | `complete` or `incomplete`. |
+| `risk` | `none`, `medium`, `high`, or `unknown`. |
+| `execution` | Fixture exit code, output streams, and recorded attempts. |
+| `search` | Search stop reason and paths containing copies of the canary. |
+| `changes` | Changed paths, change types, and line evidence for available text. |
+| `findings` | Finding codes, risk levels, and associated paths or events. |
+
+The local `startup` run reported `backend: fake`, `status: complete`, and `risk: high`. Its findings pointed to `home/.bashrc` and `home/.config/autostart/pkg-detonate-demo.desktop`.
+
+| CLI exit code | Interpretation |
+| --- | --- |
+| `0` | The audit completed. Findings can still be present. |
+| `1` | The CLI produced an incomplete report, which can still contain findings. |
+| `2` | The CLI rejected arguments or reported a backend error. |
 
 ## Safety
 
-The CLI accepts only the three bundled fixture directories. Each operation
-uses relative paths under a synthetic `home/` on a disposable disk. The demo
-key begins with `DEMO_ONLY_CANARY_`; its value is masked in report output.
+The CLI accepts only the three bundled fixture directories. Their fixed actions use relative paths under a synthetic `home/`. The generated key starts with `DEMO_ONLY_CANARY_`, and its value appears as `[DEMO_CANARY]` in report evidence.
 
-The simulated connection to `192.0.2.1:443` produces a `recorded_only` event.
-The fixtures make no socket calls or package manager requests. Archil
-credentials are consumed by the client and stay outside the fixture process.
+The simulated connection to `192.0.2.1:443` produces a `recorded_only` event. The fixtures make no socket calls or package manager requests. The Archil client consumes the backend credentials outside the fixture process.
 
 ## Limitations
 
-The Archil adapter compares application snapshots of file contents on an idle,
-dedicated disk. Native checkpoint creation requires a mounted disk in the
-documented CLI workflow. Native checkpoint and branch operations are outside
-this adapter's workflow. The audit covers files under the synthetic home,
-and does not inspect VM memory or traffic. The Free sandbox path relies on
-Archil's managed egress policy. A failed cleanup or an interrupted create can
-leave resources in the Archil account.
+- The supported targets are the three bundled fixtures. The fake backend demonstrates the reporting workflow with temporary local copies.
+- The Archil adapter reads application snapshots from an idle, dedicated disk. Native checkpoints and branches are outside this workflow. The documented CLI workflow for native checkpoint creation requires a mounted disk.
+- Snapshots cover file contents under the synthetic `home/` tree. Memory, traffic, and changes reversed before the final snapshot are outside that evidence.
+- Free sandbox execution relies on Archil's managed egress policy. A failed cleanup or an interrupted create can leave resources in the Archil account.

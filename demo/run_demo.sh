@@ -38,6 +38,6 @@ run_sample() {
     python3 -m pkg_detonate run "pkg_detonate/samples/$1" --backend "$backend" --color never
 }
 
-run_sample polite 'Polite install'
 run_sample startup 'Startup file changes'
+run_sample polite 'Polite install'
 run_sample copy_canary 'Synthetic key copy'
