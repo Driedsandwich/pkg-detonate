@@ -2,19 +2,21 @@
 An install can succeed while rewriting startup files. Review before-and-after diffs from bundled fixtures.
 On Archil, the adapter uses a disposable disk and runs the fixture in a microVM or sandbox.
 
-**Verified on Archil.** All three bundled fixtures ran end to end with the `archil-exec` backend on a live Archil account (see the run record below). Both adapters also have offline tests with fake SDK and HTTP responses. Start with the local `fake` backend if you have no Archil key yet.
+**Verified on Archil with `archil-exec`.** All three bundled fixtures ran end to end in one-shot microVMs on a live Archil account (see the run record below). On the same account the `archil-sandbox` adapter refused to run, because a new paid sandbox did not report default-deny egress. Both Archil adapters (`archil-exec` and `archil-sandbox`) also have offline tests with fake SDK and HTTP responses. Start with the local `fake` backend if you have no Archil key yet.
+
+**Scope today:** the CLI audits only the three bundled, harmless fixtures (`startup`, `polite`, `copy_canary`). Auditing an arbitrary package is the next step, not a current feature.
 
 ## What it does
 
 pkg-detonate answers a pre-install question with a concrete example. What files did this fixture change during this run?
 
-The audit collects file contents before and after execution, searches the second snapshot for a synthetic key, and reports findings with changed paths or recorded events.
+The audit collects file contents before and after execution, searches the second snapshot for a synthetic key (a generated canary that the audit itself plants under `home/`), and reports findings with changed paths or recorded events.
 
 | Finding | What to inspect |
 | --- | --- |
 | Startup changes | The diff for a shell startup file or autostart entry. |
 | Canary copying | The destination of a copy of the synthetic key. |
-| Recorded connection attempt | The fixture event with the destination and outcome. |
+| Recorded connection attempt | The event the fixture records for the destination it tried to reach. The bundled fixture records the attempt without opening a connection. |
 | Unexpected writes | Changed files outside the fixture's package directory. |
 
 ## Why
@@ -40,7 +42,7 @@ An install can exit successfully and still change files outside its package dire
 | `archil-exec` | Runs the fixture in a one-shot microVM with the audit disk mounted. It requests default-deny egress with an empty allowlist, which requires Developer or above. The adapter reports Free's HTTP 403 `network_plan_required` rejection before the fixture runs. [Serverless execution](https://docs.archil.com/compute/serverless-execution#restricting-network-access) |
 | `archil-sandbox` | Attaches the disk to a persistent sandbox and checks for default-deny egress before running the fixture. Free's managed policy permits listed package registries, Git hosts, container registries, OS mirrors, and model APIs. A newly created paid sandbox with unrestricted egress fails the check. [Persistent sandboxes](https://docs.archil.com/compute/sandboxes/introduction#attaching-an-archil-disk) · [Sandbox firewall](https://docs.archil.com/compute/sandboxes/firewall#free-plan-allowlist) |
 
-Cleanup attempts to delete the sandbox when one was created, then deletes the dedicated disk.
+Cleanup tries to delete the sandbox (if one was created) and then the dedicated disk. If either delete fails, the CLI reports the error, and the resource may remain in your account.
 
 ## Quickstart (no account, fake backend)
 
@@ -74,9 +76,16 @@ Install the optional SDK. Set `ARCHIL_API_KEY` to an existing key and `ARCHIL_RE
 
 ```sh
 python3 -m pip install '.[archil]'
+export ARCHIL_API_KEY=...        # your key; never commit it
+export ARCHIL_REGION=aws-us-east-1
 ```
 
-Choose one backend for the bundled fixture you want to review.
+| Your Archil plan | Backend to use |
+| --- | --- |
+| Developer or above | `archil-exec` (verified end to end, see the run record). |
+| Free | `archil-exec` is rejected with HTTP 403 `network_plan_required`. Use `archil-sandbox`, which runs only if the sandbox reports a default-deny egress policy. Archil documents Free sandboxes as deny-by-default with an allowlist; this path was not run live here. |
+
+Choose one backend for the bundled fixture you want to review. `archil-exec` is the verified path; `archil-sandbox` runs only when the sandbox reports default-deny egress.
 
 ```sh
 python3 -m pkg_detonate run pkg_detonate/samples/startup --backend archil-exec
@@ -96,9 +105,9 @@ Live run on 2026-12-15 (UTC) at revision `f7f84cf`, Archil Developer plan, regio
 | --- | --- | --- | --- | --- |
 | `startup` | `run pkg_detonate/samples/startup --backend archil-exec` | 0 | High | `home/.bashrc` modified; autostart entry added |
 | `copy_canary` | `run pkg_detonate/samples/copy_canary --backend archil-exec` | 0 | High | synthetic key copied to `home/tmp/key-copy.txt`; connection attempt `192.0.2.1:443` recorded |
-| `polite` | `run pkg_detonate/samples/polite --backend archil-exec` | 0 | No findings | only its own `installed.json` |
+| `polite` | `run pkg_detonate/samples/polite --backend archil-exec` | 0 | none (printed as “No findings”) | only its own `installed.json` |
 
-The same `copy_canary` run with `--backend archil-sandbox` stopped before the fixture ran: the sandbox did not report a default-deny egress policy on this plan, so the adapter refused (exit 2). That refusal is the intended behavior.
+The same `copy_canary` run with `--backend archil-sandbox` stopped before the fixture ran: the sandbox did not report a default-deny egress policy on this plan, so the adapter refused (exit 2). That refusal is the intended behavior: the adapter never runs a fixture without default-deny egress. On a paid plan, use `archil-exec` instead.
 
 The `copy_canary` report as printed:
 
@@ -120,6 +129,62 @@ The `copy_canary` report as printed:
 - 🔴 Synthetic key copied `home/tmp/key-copy.txt`
 - Outbound connection attempt `192.0.2.1:443` (recorded only)
 ```
+
+<details>
+<summary>Full output of the other runs</summary>
+
+`python3 -m pkg_detonate run pkg_detonate/samples/startup --backend archil-exec`
+
+```text
+# Package audit — startup
+
+- Risk **High**
+- Execution archil-exec / complete / exit code 0
+- Canary search `completed`
+
+## File changes between snapshots
+
+- 🔴 `home/.bashrc` modified (+1 lines / -0 lines)
+  - Added `export PKG_DETONATE_DEMO=1`
+- 🔴 `home/.config/autostart/pkg-detonate-demo.desktop` added (+4 lines / -0 lines)
+  - Added `[Desktop Entry]`
+  - Added `Type=Application`
+  - Added `Name=Package audit demo`
+  - Added `Exec=/bin/true`
+- `home/packages/startup/installed.json` added (+1 lines / -0 lines)
+
+## Findings
+
+- 🔴 Shell startup file changed `home/.bashrc`
+- 🔴 Autostart configuration changed `home/.config/autostart/pkg-detonate-demo.desktop`
+```
+
+`python3 -m pkg_detonate run pkg_detonate/samples/polite --backend archil-exec`
+
+```text
+# Package audit — polite
+
+- Risk **No findings**
+- Execution archil-exec / complete / exit code 0
+- Canary search `completed`
+
+## File changes between snapshots
+
+- `home/packages/polite/installed.json` added (+1 lines / -0 lines)
+
+## Findings
+
+- No findings
+```
+
+`python3 -m pkg_detonate run pkg_detonate/samples/copy_canary --backend archil-sandbox`
+
+```text
+usage: python3 -m pkg_detonate [-h] {run} ...
+python3 -m pkg_detonate: error: The sandbox has no default-deny egress policy. The fixture did not run.
+```
+
+</details>
 
 ## MCP tool
 
